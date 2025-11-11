@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8">
+  <title>Matrix Chat</title>
+
+  <!-- Бібліотеки -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/alpinejs" defer></script>
+
+  <!-- Скрипти компонентів (порядок важливий: спочатку дрібні, потім chat.js) -->
+  <script src="./login/login.js"></script>
+  <script src="./sidebar/sidebar.js"></script>
+  <script src="./chat.js"></script>
+
+  <!-- Стилі -->
+  <link rel="stylesheet" href="./login/login.css">
+  <link rel="stylesheet" href="./sidebar/sidebar.css">
+  <link rel="stylesheet" href="./index.css">
+</head>
+
+<body class="index-container bg-gray-100 flex justify-center">
+  <!-- Головний Alpine-стан -->
+  <div x-data="chatApp()" class="flex w-full">
+    <!-- Лівий сайдбар (кімнати) -->
+    <div id="sidebar-container"></div>
+
+    <!-- Центр: логін / чат -->
+    <div class="chat-area p-4 flex flex-col w-full">
+      <!-- Логін -->
+      <div id="login-container"></div>
+      <!-- Чат -->
+      <div id="chat-container" class="chat-container"></div>
+    </div>
+
+    <!-- Правий сайдбар (користувачі) -->
+    <div id="users-container"></div>
+  </div>
+
+  <!-- Підвантаження HTML компонентів -->
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      // login
+      fetch('./login/login.html')
+        .then(r => r.text())
+        .then(html => {
+          const el = document.getElementById('login-container');
+          el.innerHTML = html;
+          // дуже важливо: ініціалізуємо Alpine на новому DOM
+          if (window.Alpine) Alpine.initTree(el);
+        })
+        .catch(err => console.error('Error loading login:', err));
+
+      // sidebar (rooms)
+      fetch('./sidebar/sidebar.html')
+        .then(r => r.text())
+        .then(html => {
+          const el = document.getElementById('sidebar-container');
+          el.innerHTML = html;
+          if (window.Alpine) Alpine.initTree(el);
+        })
+        .catch(err => console.error('Error loading sidebar:', err));
+
+      // chat
+      fetch('./chat.html')
+        .then(r => r.text())
+        .then(html => {
+          const el = document.getElementById('chat-container');
+          el.innerHTML = html;
+          if (window.Alpine) Alpine.initTree(el);
+        })
+        .catch(err => console.error('Error loading chat:', err));
+
+      // users (інвайти + учасники)
+      fetch('./sidebar/users.html')
+        .then(r => r.text())
+        .then(html => {
+          const el = document.getElementById('users-container');
+          el.innerHTML = html;
+          if (window.Alpine) Alpine.initTree(el);
+        })
+        .catch(err => console.error('Error loading users:', err));
+    });
+  </script>
+</body>
+</html>
