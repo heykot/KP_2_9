@@ -22,13 +22,13 @@ async function createRoom() {
       this.newRoomId = data.room_id;
       this.newRoomName = '';
       await this.fetchRoomsWithNames();
-      alert('Кімнату створено!');
+      this.showNotification('Кімнату створено!', 'success');
     } else {
-      alert('Помилка створення кімнати: ' + (data.error || 'невідома'));
+      this.showNotification('Помилка створення кімнати: ' + (data.error || 'невідома'), 'error');
     }
   } catch (e) {
     console.error('Create room error:', e);
-    alert('Помилка: ' + e.message);
+    this.showNotification('Помилка: ' + e.message, 'error');
   }
 }
 
@@ -97,15 +97,15 @@ async function inviteUserToRoom() {
     const data = await res.json();
     if (data.errcode) {
       console.error('Invite failed:', data);
-      alert('Invite failed: ' + (data.error || 'Unknown error'));
+      this.showNotification('Invite failed: ' + (data.error || 'Unknown error'), 'error');
     } else {
-      alert('User invited');
+      this.showNotification('User invited', 'success');
       this.inviteUser = '';
       await this.fetchRoomMembers();
     }
   } catch (e) {
     console.error('Invite error:', e);
-    alert('Invite error: ' + e.message);
+    this.showNotification('Invite error: ' + e.message, 'error');
   }
 }
 
@@ -130,11 +130,11 @@ async function joinRoom() {
       this.fetchMessages();
       this.fetchRoomMembers();
     } else {
-      alert('Join failed: ' + (data.error || 'Unknown error'));
+      this.showNotification('Join failed: ' + (data.error || 'Unknown error'), 'error');
     }
   } catch (e) {
     console.error('Join room error:', e);
-    alert('Join room error: ' + e.message);
+    this.showNotification('Join room error: ' + e.message, 'error');
   }
 }
 
@@ -166,10 +166,107 @@ async function sendMessage() {
     if (res.ok && data.event_id) {
       this.messages.push({ id: data.event_id, body: msg, sender: this.userId });
     } else {
-      alert('Не вдалося надіслати повідомлення');
+      this.showNotification('Не вдалося надіслати повідомлення', 'error');
     }
   } catch (e) {
     console.error('Send message error:', e);
+  }
+}
+
+// --- РЕДАГУВАННЯ / ВИДАЛЕННЯ ПОВІДОМЛЕНЬ ---
+
+function startEdit(messageId, currentBody) {
+  this.editMode = messageId;
+  this.editText = currentBody;
+  // Використовуємо setTimeout для фокусу після оновлення DOM
+  setTimeout(() => {
+    const textarea = document.querySelector(`textarea[x-model="editText"]`);
+    if (textarea) {
+      textarea.focus();
+      textarea.select();
+    }
+  }, 50);
+}
+
+function cancelEdit() {
+  this.editMode = null;
+  this.editText = '';
+}
+
+async function saveEdit(messageId) {
+  if (!this.editText.trim()) return;
+
+  try {
+    // Формуємо payload відповідно до Matrix редакції (m.replace)
+    const payload = {
+      msgtype: 'm.text',
+      body: this.editText.trim(),
+      "m.new_content": {
+        msgtype: 'm.text',
+        body: this.editText.trim()
+      },
+      "m.relates_to": {
+        rel_type: "m.replace",
+        event_id: messageId
+      }
+    };
+
+    const res = await fetch(
+      `https://matrix.org/_matrix/client/r0/rooms/${encodeURIComponent(this.roomId)}/send/m.room.message`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${this.accessToken}`
+        },
+        body: JSON.stringify(payload)
+      }
+    );
+
+    const data = await res.json();
+    if (res.ok && data.event_id) {
+      // Оновлюємо локально
+      const msg = this.messages.find(m => m.id === messageId);
+      if (msg) {
+        msg.body = this.editText.trim();
+        msg.edited = true;
+      }
+      this.cancelEdit();
+    } else {
+      this.showNotification('Помилка редагування: ' + (data.error || ''), 'error');
+    }
+  } catch (e) {
+    console.error('Edit error:', e);
+    this.showNotification('Помилка: ' + e.message, 'error');
+  }
+}
+
+async function deleteMessage(messageId) {
+  if (!confirm('Видалити повідомлення?')) return;
+
+  try {
+    const res = await fetch(
+      `https://matrix.org/_matrix/client/r0/rooms/${encodeURIComponent(this.roomId)}/redact/${encodeURIComponent(messageId)}`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${this.accessToken}`
+        },
+        body: JSON.stringify({ reason: 'deleted by user' })
+      }
+    );
+
+    if (res.ok) {
+      this.messages = this.messages.filter(m => m.id !== messageId);
+      this.showNotification('Повідомлення видалено', 'success');
+    } else {
+      const data = await res.json();
+      this.showNotification('Не вдалося видалити: ' + (data.error || ''), 'error');
+    }
+  } catch (e) {
+    console.error('Delete error:', e);
+    this.showNotification('Помилка: ' + e.message, 'error');
   }
 }
 
@@ -178,7 +275,7 @@ async function fetchMessages() {
   if (!this.accessToken || !this.roomId) return;
   try {
     const url = this.lastSyncToken
-      ? `https://matrix.org/_matrix/client/r0/sync?since=${this.lastSyncToken}&timeout=30000`
+      ? `https://matrix.org/_matrix/client/r0/sync?since=${encodeURIComponent(this.lastSyncToken)}&timeout=30000`
       : `https://matrix.org/_matrix/client/r0/sync?timeout=30000`;
 
     const res = await fetch(url, {
@@ -192,17 +289,38 @@ async function fetchMessages() {
         const roomData = data.rooms.join[this.roomId];
         roomData.timeline?.events?.forEach(event => {
           if (event.type === 'm.room.message' && !this.messages.find(m => m.id === event.event_id)) {
-            this.messages.push({
+            const newMsg = {
               id: event.event_id,
-              body: event.content.body,
-              sender: event.sender
-            });
+              body: event.content?.body || '',
+              sender: event.sender,
+              edited: false
+            };
+            this.messages.push(newMsg);
+
+            // Сповіщення + звук, ТІЛЬКИ якщо:
+            // 1. Повідомлення НЕ від мене
+            // 2. Вкладка НЕ активна (document.hidden)
+            if (event.sender !== this.userId && document.hidden) {
+              // Показати desktop notification (якщо дозволено)
+              this.showDesktopNotification(event.sender, event.content?.body || '');
+              // Програти звук
+              this.playNotificationSound();
+            }
           }
         });
       }
     }
   } catch (e) {
     console.error('Fetch messages error:', e);
+  } finally {
+    // Запускаємо наступний sync відразу — щоб постійно слухати
+    // (не викликаємо setTimeout тут, sync має timeout на серверній стороні)
+    // Переконайся, що немає паралельних викликів у інших частинах коду
+    setTimeout(() => {
+      if (this.accessToken && this.roomId) {
+        this.fetchMessages();
+      }
+    }, 1000); // невелика пауза, щоб уникнути спаму запитів
   }
 }
 
@@ -218,10 +336,12 @@ async function fetchRoomMembers() {
     );
     const data = await res.json();
 
-    this.roomMembers = Object.entries(data.joined || {}).map(([userId, info]) => ({
+    // data.joined може бути об'єктом { userId: {display_name, avatar_url}, ... }
+    const joined = data.joined || data;
+    this.roomMembers = Object.entries(joined).map(([userId, info]) => ({
       userId,
-      displayName: info.display_name || userId.split(':')[0].substring(1),
-      avatarUrl: info.avatar_url
+      displayName: (info && info.display_name) ? info.display_name : userId.split(':')[0].substring(1),
+      avatarUrl: info && info.avatar_url ? info.avatar_url : null
     }));
   } catch (e) {
     console.error('Error fetching room members:', e);
@@ -231,7 +351,8 @@ async function fetchRoomMembers() {
 // вийти/видалити кімнату (для себе)
 async function leaveRoom(roomId) {
   if (!this.accessToken || !roomId) return;
-  if (!confirm('Ви впевнені, що хочете покинути (видалити) кімнату?')) return;
+  const confirmed = await this.askConfirmation('Ви впевнені, що хочете покинути (видалити) кімнату?');
+  if (!confirmed) return;
 
   try {
     const res = await fetch(
@@ -250,20 +371,21 @@ async function leaveRoom(roomId) {
         this.roomMembers = [];
       }
       await this.fetchRoomsWithNames();
-      alert('Кімнату покинуто.');
+      this.showNotification('Кімнату покинуто.', 'success');
     } else {
-      alert('Не вдалося покинути кімнату: ' + (data.error || 'Невідома помилка'));
+      this.showNotification('Не вдалося покинути кімнату: ' + (data.error || 'Невідома помилка'), 'error');
     }
   } catch (e) {
     console.error('Leave room error:', e);
-    alert('Помилка: ' + e.message);
+    this.showNotification('Помилка: ' + e.message, 'error');
   }
 }
 
 // викинути користувача
 async function kickUser(userId) {
   if (!this.accessToken || !this.roomId || !userId) return;
-  if (!confirm(`Викинути користувача ${userId} з кімнати?`)) return;
+  const confirmed = await this.askConfirmation(`Викинути користувача ${userId} з кімнати?`);
+  if (!confirmed) return;
 
   try {
     const res = await fetch(
@@ -281,13 +403,103 @@ async function kickUser(userId) {
     if (res.ok) {
       this.roomMembers = this.roomMembers.filter(m => m.userId !== userId);
       await this.fetchRoomMembers();
-      alert(`Користувач ${userId} викинутий з кімнати.`);
+      this.showNotification(`Користувача ${userId} викинуто з кімнати.`, 'success');
     } else {
-      alert('Не вдалося викинути користувача: ' + (data.error || 'Невідома помилка'));
+      this.showNotification('Не вдалося викинути користувача: ' + (data.error || 'Невідома помилка'), 'error');
     }
   } catch (e) {
     console.error('Kick error:', e);
-    alert('Помилка: ' + e.message);
+    this.showNotification('Помилка: ' + e.message, 'error');
+  }
+}
+
+// показ сповіщень
+function showNotification(message, type = 'info', duration = 4000) {
+  if (!message) return;
+  if (this.notificationTimeout) {
+    clearTimeout(this.notificationTimeout);
+    this.notificationTimeout = null;
+  }
+
+  this.notification.message = message;
+  this.notification.type = type;
+  this.notification.visible = true;
+
+  this.notificationTimeout = setTimeout(() => {
+    this.notification.visible = false;
+    this.notificationTimeout = null;
+  }, duration);
+}
+
+// власне підтвердження дій
+function askConfirmation(message) {
+  return new Promise(resolve => {
+    if (this.confirmDialog.resolve) {
+      this.confirmDialog.resolve(false);
+    }
+    this.confirmDialog.message = message;
+    this.confirmDialog.visible = true;
+    this.confirmDialog.resolve = resolve;
+  });
+}
+
+function confirmDialogYes() {
+  if (typeof this.confirmDialog.resolve === 'function') {
+    this.confirmDialog.resolve(true);
+  }
+  this.confirmDialog.visible = false;
+  this.confirmDialog.message = '';
+  this.confirmDialog.resolve = null;
+}
+
+function confirmDialogNo() {
+  if (typeof this.confirmDialog.resolve === 'function') {
+    this.confirmDialog.resolve(false);
+  }
+  this.confirmDialog.visible = false;
+  this.confirmDialog.message = '';
+  this.confirmDialog.resolve = null;
+}
+
+// --- ЗВУК ТА DESKTOP NOTIFICATIONS ---
+
+function playNotificationSound() {
+  try {
+    if (!this._notificationAudio) {
+      // Завантажуємо кастомний звуковий файл
+      this._notificationAudio = new Audio('./assets/oringz-w427-371.mp3');
+      this._notificationAudio.volume = 0.5; // 50% гучності
+    }
+    // Клонувати копію, щоб кілька звуків могли програватись одночасно
+    const a = this._notificationAudio.cloneNode();
+    a.volume = 0.5;
+    a.play().catch(e => console.log('Sound blocked:', e));
+  } catch (e) {
+    console.log('playNotificationSound error:', e);
+  }
+}
+
+function showDesktopNotification(sender, body) {
+  if (typeof Notification === 'undefined') return;
+  if (Notification.permission !== 'granted') return;
+
+  const title = sender === this.userId ? 'Ти' : (sender.split(':')[0].substring(1) || sender);
+  const options = {
+    body: (body && body.length > 100) ? (body.substring(0, 97) + '...') : (body || ''),
+    icon: './assets/icon.png',
+    tag: 'matrix-chat',
+    renotify: true
+  };
+
+  try {
+    const notification = new Notification(title, options);
+    setTimeout(() => notification.close(), 5000);
+    notification.onclick = () => {
+      window.focus();
+      notification.close();
+    };
+  } catch (e) {
+    console.log('Notification error:', e);
   }
 }
 
@@ -309,6 +521,46 @@ function chatApp() {
     error: '',
     lastSyncToken: '',
     roomMembers: [],
+    notification: {
+      visible: false,
+      message: '',
+      type: 'info',
+    },
+    notificationTimeout: null,
+    confirmDialog: {
+      visible: false,
+      message: '',
+      resolve: null,
+    },
+
+    // для редагування
+    editMode: null,
+    editText: '',
+
+    // внутрішній об'єкт аудіо (lazy)
+    _notificationAudio: null,
+
+    // init (викликається при старті Alpine)
+    init() {
+      // Запит дозволу на сповіщення при першому відкритті
+      if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+        try {
+          Notification.requestPermission().catch(() => {});
+        } catch (e) { /* ignore */ }
+      }
+      // Необов'язкове попереднє завантаження звуку
+      try {
+        this._notificationAudio = new Audio('./assets/oringz-w427-371.mp3');
+        this._notificationAudio.volume = 0.5;
+      } catch (e) {
+        console.log('Audio preload failed:', e);
+      }
+
+      // Якщо вже є токен і кімнати — стартуємо
+      if (this.accessToken) {
+        this.fetchRoomsWithNames();
+      }
+    },
 
     // методи
     login,
@@ -322,5 +574,17 @@ function chatApp() {
     fetchRoomMembers,
     leaveRoom,
     kickUser,
+    showNotification,
+    askConfirmation,
+    confirmDialogYes,
+    confirmDialogNo,
+
+    // edit/delete + notif methods
+    startEdit,
+    cancelEdit,
+    saveEdit,
+    deleteMessage,
+    playNotificationSound,
+    showDesktopNotification,
   };
 }

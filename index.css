@@ -14,6 +14,11 @@ html {
   flex-grow: 1;
 }
 
+.chat-box {
+  height: 600px;
+  max-height: 80vh;
+}
+
 .message-input {
   min-height: 80px;
 }
